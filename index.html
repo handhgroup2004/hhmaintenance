@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>H&H Transport – Service & Maintenance</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f3f1ec;--card:#fff;--ink:#1d2328;--mute:#69737a;--line:#d9d6cd;--main:#0f4c5c;--accent:#e09f1f;--bad:#b3261e;--ok:#2e7d32;--warn:#a85d00}
+@media(prefers-color-scheme:dark){:root{--bg:#14191c;--card:#1d2428;--ink:#eceae4;--mute:#9aa4aa;--line:#34404a;--main:#4fb0c6;--accent:#e8b441;--bad:#ff8a80;--ok:#7bc67e;--warn:#e8b441}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Trebuchet MS",Verdana,sans-serif}
+header{background:var(--main);color:#fff;padding:14px 16px;border-bottom:5px solid var(--accent);display:flex;justify-content:space-between;align-items:center;gap:10px}
+header h1{margin:0;font-size:19px}header p{margin:2px 0 0;font-size:13px;opacity:.85}
+header button{background:none;border:1px solid #fff9;color:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit}
+nav{display:flex;gap:2px;overflow-x:auto;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{flex:none;border:0;background:none;color:var(--mute);padding:12px 14px;font:inherit;font-weight:600;cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{color:var(--main);border-bottom-color:var(--accent)}
+main{max-width:1050px;margin:0 auto;padding:14px}
+h2{font-size:18px;margin:6px 0 10px}h3{font-size:15px;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:12.5px;color:var(--mute);gap:3px}
+input,select,textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+input[readonly]{opacity:.7}.wide{grid-column:1/-1}
+button.go{background:var(--main);color:#fff;border:0;border-radius:6px;padding:10px 14px;font:inherit;font-weight:700;cursor:pointer}
+button.x{background:none;border:1px solid var(--line);color:var(--bad);border-radius:6px;padding:4px 9px;cursor:pointer;margin-left:4px}
+button.ed{color:var(--main);margin:0}
+.sc{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-size:12.5px;white-space:nowrap}td:last-child{white-space:nowrap}
+.empty{color:var(--mute);padding:10px 0}.bad{color:var(--bad);font-weight:700}.ok{color:var(--ok);font-weight:700}.warn{color:var(--warn);font-weight:700}
+.banner{background:var(--card);border:1px solid var(--bad);border-left:6px solid var(--bad);border-radius:8px;padding:10px 14px;margin-bottom:14px;cursor:pointer}
+.note{background:var(--card);border-left:6px solid var(--accent);padding:10px 14px;margin-bottom:14px;border-radius:8px;font-size:13.5px}
+.tot{font-size:22px;font-weight:700;color:var(--main)}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.login{max-width:360px;margin:30px auto}.login form{grid-template-columns:1fr}
+@media print{nav,form,button,header p{display:none}}
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+</head>
+<body>
+<header><div><h1>H&H HARDWARE TRANSPORT</h1><p>Service and maintenance</p></div><span id="who"></span></header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<script>
+/* ===== PASTE YOUR FIREBASE WEB APP CONFIG HERE (Firebase console → Project settings → Your apps) ===== */
+const FB={apiKey:"PASTE",authDomain:"PASTE",projectId:"PASTE",appId:"PASTE"};
+/* ================================================================================================== */
+const K='hh_transport_service_v1';
+const blank=()=>({drivers:[],horses:[],trailers:[],services:[],maint:[],items:[],moves:[],odo:[],docs:[]});
+let db=Object.assign(blank(),JSON.parse(localStorage.getItem(K)||'{}'));
+let tab='services',repHorse='',editing=null,user=null,ready=false,dbRef=null,unsub=null,loginMsg='';
+const cloud=typeof firebase!=='undefined'&&!FB.apiKey.startsWith('PASTE');
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(db))}catch(e){}
+  if(dbRef)dbRef.set({json:JSON.stringify(db),updated:Date.now()}).catch(e=>alert('Could not sync: '+e.message))};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const money=n=>'MWK '+Number(n||0).toLocaleString();
+const num=n=>Number(n||0).toLocaleString();
+const opts=k=>'<option value="">Select…</option>'+db[k].map(o=>`<option value="${o.id}">${esc(o.reg||o.name)}</option>`).join('');
+const byDate=(a,f='date')=>[...a].sort((x,y)=>(y[f]||'').localeCompare(x[f]||''));
+const inp=(n,l,t='text',x='')=>`<label>${l}<input name="${n}" type="${t}" ${x}></label>`;
+const sel=(n,l,k,x='')=>`<label>${l}<select name="${n}" ${x} required>${opts(k)}</select></label>`;
+const btn=t=>`<button class="go" type="submit">${t}</button>`;
+const curKm=h=>{const r=db.odo.filter(o=>o.horse===h).sort((a,b)=>b.date.localeCompare(a.date)||b.km-a.km)[0];return r?r.km:null};
+const lastSvc=h=>byDate(db.services.filter(x=>x.horse===h))[0];
+const daysTo=d=>Math.round((new Date(d)-new Date(today()))/864e5);
+const dstat=d=>{const n=daysTo(d);return n<0?`<span class="bad">Expired ${-n} days ago</span>`:n<=30?`<span class="warn">${n} days left</span>`:`<span class="ok">${n} days left</span>`};
+const TAB={services:'services',odo:'odo',maint:'maint',docs:'docs',items:'stock',moves:'moves',drivers:'drivers',horses:'horses',trailers:'trailers'};
+
+function add(key,f){
+  const o={id:editing&&editing.key===key?editing.id:uid()};
+  for(const el of f.elements){
+    if(!el.name)continue;
+    o[el.name]=el.type==='number'?Number(el.value):el.value.trim();
+    if(el.tagName==='SELECT')o[el.name+'T']=el.selectedOptions[0].text;
+  }
+  if(o.next!==undefined&&o.next<=o.last){alert('Next service mileage must be higher than last service mileage.');return false}
+  if(key==='drivers'&&db.drivers.some(d=>d.id!==o.id&&d.did.toLowerCase()===o.did.toLowerCase())){alert('A driver with this ID already exists.');return false}
+  if((key==='horses'||key==='trailers')&&db[key].some(d=>d.id!==o.id&&d.reg.toLowerCase()===o.reg.toLowerCase())){alert('This registration is already added.');return false}
+  const i=db[key].findIndex(x=>x.id===o.id);
+  if(i>=0)db[key][i]=o;else db[key].push(o);
+  editing=null;save();render();return false;
+}
+function edit(key,id){
+  editing={key,id};tab=TAB[key];render();
+  const o=db[key].find(x=>x.id===id),f=document.querySelector('main form');
+  for(const el of f.elements)if(el.name&&o[el.name]!==undefined)el.value=o[el.name];
+  f.querySelector('button.go').textContent='Update record';
+  f.insertAdjacentHTML('beforeend','<button type="button" class="x" onclick="editing=null;render()">Cancel</button>');
+  window.scrollTo(0,0);
+}
+function del(key,id){if(confirm('Remove this record? This cannot be undone.')){db[key]=db[key].filter(o=>o.id!==id);editing=null;save();render()}}
+function table(key,cols,rows,sort=true){
+  if(!rows.length)return'<div class="empty">Nothing here yet. Use the form above to add the first record.</div>';
+  if(sort)rows=byDate(rows);
+  return`<div class="sc"><table><tr>${cols.map(c=>`<th>${c[0]}</th>`).join('')}<th></th></tr>${rows.map(r=>`<tr>${cols.map(c=>`<td>${c[1](r)}</td>`).join('')}<td><button class="x ed" onclick="edit('${key}','${r.id}')">Edit</button><button class="x" onclick="del('${key}','${r.id}')">Remove</button></td></tr>`).join('')}</table></div>`;
+}
+const stockOn=id=>db.moves.filter(m=>m.item===id).reduce((s,m)=>s+(m.dir==='In'?1:-1)*m.qty,0);
+const unitOpts=()=>'<option value="">Select…</option><optgroup label="Horses">'+db.horses.map(o=>`<option value="horses:${o.id}">${esc(o.reg)}</option>`).join('')+'</optgroup><optgroup label="Trailers">'+db.trailers.map(o=>`<option value="trailers:${o.id}">${esc(o.reg)}</option>`).join('')+'</optgroup>';
+
+const T={
+services(){
+  const due=db.horses.map(h=>{const s=lastSvc(h.id),c=curKm(h.id);let st='–';
+    if(s&&c!==null){const left=s.next-c;st=left<=0?`<span class="bad">Overdue by ${num(-left)} km</span>`:left<=1000?`<span class="warn">${num(left)} km left – due soon</span>`:`<span class="ok">${num(left)} km left</span>`}
+    return`<tr><td>${esc(h.reg)}</td><td>${s?s.date:'–'}</td><td>${c!==null?num(c):'<span class="empty">no reading</span>'}</td><td>${s?num(s.next):'–'}</td><td>${st}</td></tr>`}).join('');
+  return`<h2>Service records</h2><div class="card"><form onsubmit="return add('services',this)">
+  ${inp('date','Date','date',`value="${today()}" required`)}${sel('horse','Horse','horses')}${sel('trailer','Trailer','trailers')}
+  <label>Driver<select name="driver" required onchange="this.form.did.value=(db.drivers.find(d=>d.id===this.value)||{}).did||''">${opts('drivers')}</select></label>
+  ${inp('did','Driver ID','text','readonly')}
+  ${inp('last','Last service mileage (km)','number','min="0" required')}${inp('next','Next service mileage (km)','number','min="0" required')}
+  ${btn('Save service')}</form></div>
+  <h3>Next service due</h3><div class="card sc">${due?`<table><tr><th>Horse</th><th>Last serviced</th><th>Current km</th><th>Next service at km</th><th>Status</th></tr>${due}</table>`:'<div class="empty">Add horses first.</div>'}</div>
+  <h3>History</h3><div class="card">${table('services',[['Date',r=>r.date],['Horse',r=>esc(r.horseT)],['Trailer',r=>esc(r.trailerT)],['Driver',r=>esc(r.driverT)],['Driver ID',r=>esc(r.did)],['Last km',r=>num(r.last)],['Next km',r=>num(r.next)]],db.services)}</div>`},
+odo(){return`<h2>Odometer readings</h2><div class="card"><form onsubmit="return add('odo',this)">
+  ${inp('date','Date','date',`value="${today()}" required`)}${sel('horse','Horse','horses')}${inp('km','Current odometer (km)','number','min="0" required')}${btn('Save reading')}</form></div>
+  <div class="card">${table('odo',[['Date',r=>r.date],['Horse',r=>esc(r.horseT)],['Odometer km',r=>num(r.km)]],db.odo)}</div>`},
+maint(){return`<h2>Maintenance</h2><div class="card"><form onsubmit="return add('maint',this)">
+  ${inp('date','Date','date',`value="${today()}" required`)}${sel('horse','Horse','horses')}${sel('trailer','Trailer','trailers')}${sel('driver','Driver','drivers')}
+  ${inp('amount','Amount (MWK)','number','min="0" step="any" required')}${inp('inv','Invoice / receipt no.')}
+  <label class="wide">Notes (what was done, workshop, parts)<textarea name="notes" rows="2" required></textarea></label>
+  ${btn('Save maintenance')}</form></div>
+  <div class="card">${table('maint',[['Date',r=>r.date],['Horse',r=>esc(r.horseT)],['Trailer',r=>esc(r.trailerT)],['Driver',r=>esc(r.driverT)],['Invoice',r=>esc(r.inv)],['Notes',r=>esc(r.notes)],['Amount',r=>money(r.amount)]],db.maint)}</div>`},
+report(){
+  const rows=db.maint.filter(m=>m.horse===repHorse),months={};
+  rows.forEach(m=>{const k=(m.date||'').slice(0,7);months[k]=(months[k]||0)+m.amount});
+  const total=rows.reduce((s,m)=>s+m.amount,0),h=db.horses.find(x=>x.id===repHorse),sv=db.services.filter(s=>s.horse===repHorse);
+  return`<h2>Truck report</h2><div class="card row"><label style="min-width:220px">Open a horse<select onchange="repHorse=this.value;render()">${opts('horses').replace(`value="${repHorse}"`,`value="${repHorse}" selected`)}</select></label>
+  ${h?`<div><div style="color:var(--mute);font-size:12.5px">Total maintenance, all months</div><div class="tot">${money(total)}</div></div><div><div style="color:var(--mute);font-size:12.5px">Current odometer</div><div class="tot">${curKm(h.id)!==null?num(curKm(h.id))+' km':'–'}</div></div>`:''}</div>
+  ${h?`<h3>Cost per month – ${esc(h.reg)}</h3><div class="card sc">${rows.length?`<table><tr><th>Month</th><th>Entries</th><th>Cost</th></tr>${Object.keys(months).sort().reverse().map(k=>`<tr><td>${k}</td><td>${rows.filter(m=>m.date.slice(0,7)===k).length}</td><td>${money(months[k])}</td></tr>`).join('')}</table>`:'<div class="empty">No maintenance recorded for this horse.</div>'}</div>
+  <h3>Services</h3><div class="card sc">${sv.length?`<table><tr><th>Date</th><th>Driver</th><th>Last km</th><th>Next km</th></tr>${byDate(sv).map(s=>`<tr><td>${s.date}</td><td>${esc(s.driverT)}</td><td>${num(s.last)}</td><td>${num(s.next)}</td></tr>`).join('')}</table>`:'<div class="empty">No services recorded.</div>'}</div>
+  <h3>Maintenance entries</h3><div class="card sc">${rows.length?`<table><tr><th>Date</th><th>Invoice</th><th>Notes</th><th>Amount</th></tr>${byDate(rows).map(m=>`<tr><td>${m.date}</td><td>${esc(m.inv)}</td><td>${esc(m.notes)}</td><td>${money(m.amount)}</td></tr>`).join('')}</table>`:'<div class="empty">Nothing recorded.</div>'}</div>`:'<div class="empty">Choose a horse to see what it has cost you each month.</div>'}`},
+docs(){return`<h2>Insurance, COF, GIT and marine</h2><div class="card"><form onsubmit="return add('docs',this)">
+  <label>Horse or trailer<select name="unit" required>${unitOpts()}</select></label>
+  <label>Document<select name="doc"><option>Insurance</option><option>COF</option><option>GIT</option><option>Marine insurance</option></select></label>
+  ${inp('ref','Policy / certificate no.')}${inp('exp','Expiry date','date','required')}${btn('Save document')}</form></div>
+  <div class="card">${table('docs',[['Type',r=>r.unit.startsWith('horses')?'Horse':'Trailer'],['Registration',r=>esc(r.unitT)],['Document',r=>esc(r.doc)],['Policy / cert no.',r=>esc(r.ref)],['Expiry',r=>r.exp],['Status',r=>dstat(r.exp)]],[...db.docs].sort((a,b)=>a.exp.localeCompare(b.exp)),false)}</div>`},
+stock(){return`<h2>Spares and tools</h2><div class="card"><form onsubmit="return add('items',this)">
+  ${inp('name','Item name','text','required')}<label>Type<select name="type"><option>Spare</option><option>Tool</option></select></label>
+  ${inp('min','Low-stock alert at','number','min="0" value="1"')}${btn('Add item')}</form></div>
+  <div class="card">${table('items',[['Item',r=>esc(r.name)],['Type',r=>r.type],['In warehouse',r=>{const n=stockOn(r.id);return n<=r.min?`<span class="bad">${n} (low)</span>`:`<span class="ok">${n}</span>`}],['Alert at',r=>r.min]],[...db.items].sort((a,b)=>a.name.localeCompare(b.name)),false)}</div>`},
+moves(){return`<h2>Stock in and out</h2><div class="card"><form onsubmit="return add('moves',this)">
+  ${inp('date','Date','date',`value="${today()}" required`)}${sel('item','Item','items')}
+  <label>In or out<select name="dir"><option>In</option><option>Out</option></select></label>${inp('qty','Quantity','number','min="1" step="any" required')}
+  <label>Reason<select name="reason"><option>Bought</option><option>Replaced on truck</option><option>Issued to driver</option><option>Returned</option><option>Damaged / written off</option></select></label>
+  ${inp('inv','Invoice number')}${inp('supplier','Supplier')}${inp('cost','Cost (MWK)','number','min="0" step="any"')}
+  <label>Horse (if used on a truck)<select name="horse"><option value="">None</option>${db.horses.map(o=>`<option value="${o.id}">${esc(o.reg)}</option>`).join('')}</select></label>
+  <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>${btn('Save movement')}</form></div>
+  <div class="card">${table('moves',[['Date',r=>r.date],['Item',r=>esc(r.itemT)],['In/Out',r=>r.dir],['Qty',r=>r.qty],['Reason',r=>esc(r.reason)],['Invoice',r=>esc(r.inv)],['Supplier',r=>esc(r.supplier)],['Cost',r=>r.cost?money(r.cost):''],['Horse',r=>esc((db.horses.find(h=>h.id===r.horse)||{}).reg||'')],['Notes',r=>esc(r.notes)]],db.moves)}</div>`},
+drivers(){return`<h2>Drivers</h2><div class="card"><form onsubmit="return add('drivers',this)">${inp('name','Driver name','text','required')}${inp('did','Driver ID','text','required')}${inp('lic','Driver licence number')}${inp('licExp','Licence expiry date','date')}${btn('Add driver')}</form></div><div class="card">${table('drivers',[['Name',r=>esc(r.name)],['Driver ID',r=>esc(r.did)],['Licence no.',r=>esc(r.lic)],['Licence expiry',r=>r.licExp||'–'],['Status',r=>r.licExp?dstat(r.licExp):'–']],db.drivers,false)}</div>`},
+horses(){return`<h2>Horses</h2><div class="card"><form onsubmit="return add('horses',this)">${inp('reg','Horse registration','text','required')}${btn('Add horse')}</form></div><div class="card">${table('horses',[['Registration',r=>esc(r.reg)]],db.horses,false)}</div>`},
+trailers(){return`<h2>Trailers</h2><div class="card"><form onsubmit="return add('trailers',this)">${inp('reg','Trailer registration','text','required')}${btn('Add trailer')}</form></div><div class="card">${table('trailers',[['Registration',r=>esc(r.reg)]],db.trailers,false)}</div>`},
+backup(){return`<h2>Backup</h2><div class="card"><p>${cloud?'Your records sync to your account. A backup file is still a good safety copy.':'Records are saved in this browser only until Firebase is connected.'}</p>
+  <div class="row"><button class="go" onclick="exp()">Download backup</button><label>Restore from backup<input type="file" accept=".json" onchange="imp(this)"></label><button class="go" onclick="window.print()">Print this page</button></div></div>`}
+};
+const L={services:'Service',odo:'Odometer',maint:'Maintenance',report:'Truck report',docs:'Insurance & COF',stock:'Spares & tools',moves:'Stock in/out',drivers:'Drivers',horses:'Horses',trailers:'Trailers',backup:'Backup'};
+function exp(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='hh-transport-backup-'+today()+'.json';a.click()}
+function imp(i){const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.drivers||!d.services)throw 0;if(confirm('Replace all current records with this backup?')){db=Object.assign(blank(),d);save();render()}}catch(e){alert('This file is not a valid backup.')}};r.readAsText(f)}
+function login(f){loginMsg='';firebase.auth().signInWithEmailAndPassword(f.email.value.trim(),f.pw.value).catch(e=>{loginMsg='Could not sign in: check your email and password.';render()});return false}
+function reset(){const e=document.querySelector('[name=email]').value.trim();if(!e){alert('Type your email first.');return}firebase.auth().sendPasswordResetEmail(e).then(()=>alert('Password reset email sent.')).catch(e=>alert(e.message))}
+function alertsHtml(){
+  const d=db.docs.filter(x=>x.exp&&daysTo(x.exp)<=30).length,l=db.drivers.filter(x=>x.licExp&&daysTo(x.licExp)<=30).length,s=db.horses.filter(h=>{const l=lastSvc(h.id),c=curKm(h.id);return l&&c!==null&&l.next-c<=1000}).length;
+  return d||l||s?`<div class="banner" onclick="tab='${d?'docs':l?'drivers':'services'}';render()"><b>Needs attention:</b> ${d?d+' document(s) expired or expiring within 30 days. ':''}${l?l+' driver licence(s) expired or expiring within 30 days. ':''}${s?s+' horse(s) due or overdue for service.':''}</div>`:'';
+}
+function render(){
+  const nav=document.getElementById('nav'),main=document.getElementById('main'),who=document.getElementById('who');
+  if(cloud&&!ready){nav.innerHTML='';who.innerHTML='';main.innerHTML='<div class="empty">Loading…</div>';return}
+  if(cloud&&!user){nav.innerHTML='';who.innerHTML='';
+    main.innerHTML=`<div class="card login"><h2>Sign in</h2><form onsubmit="return login(this)">${inp('email','Email','email','required autocomplete="username"')}${inp('pw','Password','password','required autocomplete="current-password"')}${btn('Sign in')}</form><p class="bad">${loginMsg}</p><p><a href="#" onclick="reset();return false">Forgot password?</a></p></div>`;return}
+  who.innerHTML=cloud?`<button onclick="firebase.auth().signOut()">Sign out</button>`:'';
+  nav.innerHTML=Object.keys(L).map(k=>`<button class="${k===tab?'on':''}" onclick="tab='${k}';editing=null;render()">${L[k]}</button>`).join('');
+  main.innerHTML=(cloud?'':'<div class="note">Not connected to Firebase yet: records are saved on this device only. Paste your Firebase config at the top of the file to sync laptop and phone.</div>')+alertsHtml()+T[tab]();
+}
+if(cloud){
+  firebase.initializeApp(FB);
+  firebase.auth().onAuthStateChanged(u=>{
+    user=u;if(unsub){unsub();unsub=null}dbRef=null;
+    if(!u){ready=true;render();return}
+    const ref=firebase.firestore().doc('hh_service/'+u.uid);
+    unsub=ref.onSnapshot(s=>{
+      if(s.metadata.hasPendingWrites)return;
+      dbRef=ref;
+      if(s.exists){try{db=Object.assign(blank(),JSON.parse(s.data().json));localStorage.setItem(K,JSON.stringify(db))}catch(e){}}
+      else save();
+      ready=true;if(!document.activeElement||!document.activeElement.closest('form'))render();
+    },e=>{ready=true;alert('Cannot load your data: '+e.message);render()});
+  });
+}else{ready=true}
+render();
+</script>
+</body>
+</html>
